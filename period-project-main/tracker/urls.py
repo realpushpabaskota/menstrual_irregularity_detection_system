@@ -4,58 +4,36 @@ from .views import (
     SignupView,
     SaveCycleView,
     UserCyclesView,
-    SymptomCreateView,
+    SaveCycleHistoryView,
     ReportsView,
+    SymptomCreateView,
 )
 
 urlpatterns = [
     # =========================
-    # AI Prediction
+    # Auth / Signup
     # =========================
-    path(
-        "predict/",
-        CyclePredictionView.as_view(),
-        name="cycle-predict",
-    ),
+    path("signup/", SignupView.as_view(), name="signup"),
 
     # =========================
-    # User Signup
+    # Prediction
     # =========================
-    path(
-        "signup/",
-        SignupView.as_view(),
-        name="signup",
-    ),
+    path("predict/", CyclePredictionView.as_view(), name="cycle-predict"),
 
     # =========================
-    # Cycle Management
+    # Cycles
     # =========================
-    path(
-        "cycles/save/",
-        SaveCycleView.as_view(),
-        name="save-cycle",
-    ),
-    path(
-        "cycles/",
-        UserCyclesView.as_view(),
-        name="user-cycles",
-    ),
+    path("cycles/history/", SaveCycleHistoryView.as_view(), name="save-cycle-history"),
+    path("cycles/save/", SaveCycleView.as_view(), name="save-cycle"),
+    path("cycles/", UserCyclesView.as_view(), name="user-cycles"),
 
     # =========================
-    # Reports (Cycle + Symptoms)
+    # Reports
     # =========================
-    path(
-        "reports/",
-        ReportsView.as_view(),
-        name="user-reports",
-    ),
+    path("reports/", ReportsView.as_view(), name="user-reports"),
 
     # =========================
     # Symptoms
     # =========================
-    path(
-        "symptoms/",
-        SymptomCreateView.as_view(),
-        name="create-symptom",
-    ),
+    path("symptoms/", SymptomCreateView.as_view(), name="create-symptom"),
 ]

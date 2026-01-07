@@ -4,6 +4,17 @@ import axios from "axios";
 
 const API_URL = "http://127.0.0.1:8000/api";
 
+// ✅ Cycle status (rule-based, not AI)
+const getCycleStatus = (avgCycleLength, variation) => {
+  if (avgCycleLength === null || avgCycleLength === undefined)
+    return "Insufficient Data";
+
+  const inRange = avgCycleLength >= 21 && avgCycleLength <= 35;
+  const stable = (variation ?? 999) <= 2;
+
+  return inRange && stable ? "Regular Cycle" : "Irregular Cycle";
+};
+
 const Results = () => {
   const { state } = useLocation();
   const navigate = useNavigate();
@@ -27,21 +38,39 @@ const Results = () => {
   const {
     irregularity_prediction,
     irregularity_probability,
-    irregularity_type = null, // ✅ SAFE DEFAULT
+    irregularity_type = null,
     avg_cycle_length,
     cycle_length_variation,
     cycle_variation_coefficient,
     pattern_disruption_score,
     next_cycle_prediction,
+    // ✅ if backend sends it later, we can use it
+    cycle_status: backendCycleStatus,
   } = state.result;
 
-  const roundedNextCycle = Math.round(
-    Array.isArray(next_cycle_prediction)
-      ? next_cycle_prediction[0]
-      : next_cycle_prediction
-  );
+  // ✅ Use backend cycle_status if present, else compute
+  const cycleStatus =
+    backendCycleStatus || getCycleStatus(avg_cycle_length, cycle_length_variation);
+
+  // ✅ Safer handling for next cycle
+  const roundedNextCycle =
+    next_cycle_prediction === null || next_cycle_prediction === undefined
+      ? null
+      : Math.round(
+        Array.isArray(next_cycle_prediction)
+          ? next_cycle_prediction[0]
+          : next_cycle_prediction
+      );
 
   const inputData = state.inputData;
+
+  // ✅ Show confidence correctly (handles 0.553 or 55.3)
+  const confidencePct =
+    irregularity_probability === null || irregularity_probability === undefined
+      ? null
+      : irregularity_probability <= 1
+        ? irregularity_probability * 100
+        : irregularity_probability;
 
   const token =
     localStorage.getItem("access") ||
@@ -61,7 +90,6 @@ const Results = () => {
       return;
     }
 
-    // ✅ FINAL PAYLOAD (100% BACKEND MATCH)
     const savePayload = {
       // 👤 User inputs
       age: inputData.age,
@@ -81,11 +109,14 @@ const Results = () => {
       bleeding_volume_score: inputData.bleeding_volume_score,
       intermenstrual_episodes: inputData.intermenstrual_episodes,
 
-      // 🤖 AI outputs
+      // 🤖 AI outputs (Health Status)
       irregularity_prediction,
       irregularity_probability,
-      irregularity_type, // 🔥 STORED IN DB
+      irregularity_type,
       next_cycle_prediction: roundedNextCycle,
+
+      // ✅ Optional: store cycle status too (only if backend serializer/model supports it)
+      // cycle_status: cycleStatus,
     };
 
     try {
@@ -96,7 +127,6 @@ const Results = () => {
         },
       });
 
-      // ✅ AFTER SAVE → GO TO SYMPTOMS
       navigate("/symptoms");
     } catch (err) {
       console.error(err.response?.data || err.message);
@@ -116,9 +146,41 @@ const Results = () => {
           Prediction Result
         </h1>
 
-        {/* Status */}
+        {/* Cycle Status */}
         <p className="mb-2">
-          <strong>Status:</strong>{" "}
+          <strong>
+            Cycle Status
+            <span
+              title="Cycle Status is calculated from average cycle length (21–35 days) and cycle variation (≤ 2 days)."
+              className="ml-1 cursor-help text-gray-500"
+            >
+              ⓘ
+            </span>
+            :
+          </strong>{" "}
+          <span
+            className={
+              cycleStatus === "Regular Cycle"
+                ? "text-green-600 font-semibold"
+                : "text-red-600 font-semibold"
+            }
+          >
+            {cycleStatus}
+          </span>
+        </p>
+
+        {/* Health Status */}
+        <p className="mb-2">
+          <strong>
+            Health Status
+            <span
+              title="Health Status is predicted by the AI model (Random Forest) using symptoms and cycle features."
+              className="ml-1 cursor-help text-gray-500"
+            >
+              ⓘ
+            </span>
+            :
+          </strong>{" "}
           <span
             className={
               irregularity_prediction === "Irregular"
@@ -130,7 +192,7 @@ const Results = () => {
           </span>
         </p>
 
-        {/* 🔥 Irregularity Type */}
+        {/* Irregularity Type */}
         {irregularity_prediction === "Irregular" && irregularity_type && (
           <p className="mb-2 text-red-700">
             <strong>Type of Irregularity:</strong> {irregularity_type}
@@ -138,19 +200,39 @@ const Results = () => {
         )}
 
         {/* Confidence */}
-        <p className="mb-2">
-          <strong>Confidence:</strong>{" "}
-          {(irregularity_probability * 100).toFixed(1)}%
+        <p className="mb-1">
+          <strong>
+            Confidence
+            <span
+              title="Confidence is the probability score from the AI model for this prediction."
+              className="ml-1 cursor-help text-gray-500"
+            >
+              ⓘ
+            </span>
+            :
+          </strong>{" "}
+          {confidencePct === null ? "N/A" : `${confidencePct.toFixed(1)}%`}
+        </p>
+        <p className="text-sm text-gray-600 mb-3">
+          Confidence shows how strongly the AI model supports the predicted health status.
         </p>
 
         {/* Next Cycle */}
         <p className="mb-4">
-          <strong>Next Cycle Length:</strong> {roundedNextCycle} days
+          <strong>
+            Next Cycle Length
+            <span
+              title="Next cycle length is predicted by the LSTM model based on past cycle history."
+              className="ml-1 cursor-help text-gray-500"
+            >
+              ⓘ
+            </span>
+            :
+          </strong>{" "}
+          {roundedNextCycle === null ? "N/A" : `${roundedNextCycle} days`}
         </p>
 
-        {error && (
-          <p className="text-red-600 text-center my-3">{error}</p>
-        )}
+        {error && <p className="text-red-600 text-center my-3">{error}</p>}
 
         <button
           onClick={handleSaveCycle}

@@ -6,7 +6,6 @@ from django.contrib.auth.models import User
 # Cycle Model
 # =========================
 class Cycle(models.Model):
-
     IRREGULARITY_CHOICES = (
         ("Regular", "Regular"),
         ("Irregular", "Irregular"),
@@ -39,14 +38,17 @@ class Cycle(models.Model):
     pattern_disruption_score = models.IntegerField(null=True, blank=True)
 
     # ---------- AI Prediction Outputs ----------
+    # ✅ IMPORTANT FIX:
+    # These must be optional because AddCycleHistory saves ONLY avg_cycle_length history.
     irregularity_prediction = models.CharField(
         max_length=20,
-        choices=IRREGULARITY_CHOICES
+        choices=IRREGULARITY_CHOICES,
+        null=True,
+        blank=True
     )
 
-    irregularity_probability = models.FloatField()
+    irregularity_probability = models.FloatField(null=True, blank=True)
 
-    # 🔥 IMPORTANT: ADD THIS FIELD (THIS FIXES YOUR ERROR)
     irregularity_type = models.CharField(
         max_length=50,
         null=True,
@@ -61,19 +63,14 @@ class Cycle(models.Model):
         ordering = ["-created_at"]
 
     def __str__(self):
-        return (
-            f"{self.user.username} | "
-            f"{self.irregularity_prediction} | "
-            f"{self.irregularity_type} | "
-            f"{self.next_cycle_prediction} days"
-        )
+        # Safer string (won't break when prediction fields are empty)
+        return f"{self.user.username} | cycle={self.avg_cycle_length} | next={self.next_cycle_prediction}"
 
 
 # =========================
 # Symptom Model
 # =========================
 class Symptom(models.Model):
-
     SEVERITY_CHOICES = [
         ("mild", "Mild"),
         ("moderate", "Moderate"),
@@ -87,7 +84,6 @@ class Symptom(models.Model):
     )
 
     date = models.DateField()
-
     symptom_name = models.CharField(max_length=100)
 
     severity = models.CharField(

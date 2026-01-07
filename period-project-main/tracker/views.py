@@ -1,4 +1,6 @@
+# tracker/views.py
 import numpy as np
+from django.db import transaction
 
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -22,26 +24,72 @@ from .ml_utils import predict_both
 # AI Prediction API
 # ======================================================
 class CyclePredictionView(APIView):
+    """
+    ✅ Predict endpoint:
+    - If cycle_lengths NOT sent:
+        - If authenticated: fetch last N avg_cycle_length values from DB
+        - If not authenticated: return error
+    """
     permission_classes = [AllowAny]
 
     def post(self, request):
         data = request.data.copy()
+        used_db_history = False
 
-        # ✅ Validate user input FIRST
+        # --------------------------------------------------
+        # 1) If cycle_lengths missing -> try DB history
+        # --------------------------------------------------
+        if not data.get("cycle_lengths"):
+            if request.user and request.user.is_authenticated:
+                n = int(data.get("history_n", 5))
+
+                cycles = (
+                    Cycle.objects.filter(user=request.user)
+                    .exclude(avg_cycle_length__isnull=True)
+                    .order_by("-created_at")[:n]
+                )
+
+                cycle_lengths_from_db = [int(c.avg_cycle_length) for c in cycles][::-1]
+
+                if len(cycle_lengths_from_db) < 2:
+                    return Response(
+                        {"error": "Please save at least 2 cycles first to enable prediction."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                data["cycle_lengths"] = cycle_lengths_from_db
+                used_db_history = True
+            else:
+                return Response(
+                    {
+                        "error": "Please login and save at least 2 cycles first, or provide cycle lengths manually."
+                    },
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+
+        # --------------------------------------------------
+        # 2) Validate input
+        # --------------------------------------------------
         serializer = CyclePredictionInputSerializer(data=data)
         serializer.is_valid(raise_exception=True)
         validated = serializer.validated_data
 
         cycle_lengths = validated["cycle_lengths"]
 
-        # ==================================================
-        # 🔢 AUTO CALCULATIONS (BACKEND AUTHORITY)
-        # ==================================================
+        # --------------------------------------------------
+        # 3) Auto calculations
+        # --------------------------------------------------
         avg_cycle = round(sum(cycle_lengths) / len(cycle_lengths))
         variation = max(cycle_lengths) - min(cycle_lengths)
         cvc = round(np.std(cycle_lengths) / avg_cycle, 2)
 
-        # Pattern Disruption Score
+        # Cycle status (rule-based)
+        if 21 <= avg_cycle <= 35 and variation <= 2:
+            cycle_status = "Regular Cycle"
+        else:
+            cycle_status = "Irregular Cycle"
+
+        # Pattern disruption score
         if variation <= 1:
             disruption = 1
         elif variation <= 3:
@@ -51,63 +99,129 @@ class CyclePredictionView(APIView):
         else:
             disruption = 9
 
-        # Inject calculated values for ML model
+        # Inject calculated values for ML
         validated["avg_cycle_length"] = avg_cycle
         validated["cycle_length_variation"] = variation
         validated["cycle_variation_coefficient"] = cvc
         validated["pattern_disruption_score"] = disruption
 
-        # ==================================================
-        # 🤖 AI PREDICTION (Regular / Irregular)
-        # ==================================================
+        # --------------------------------------------------
+        # 4) AI prediction
+        # --------------------------------------------------
         result = predict_both(validated)
 
-        # ==================================================
-        # 🔍 IRREGULARITY TYPE (CLINICAL RULE-BASED)
-        # ==================================================
+        # --------------------------------------------------
+        # 5) Irregularity type (rule-based)
+        # --------------------------------------------------
         irregularity_type = None
-
-        if result["irregularity_prediction"] == "Irregular":
-
-            # 1️⃣ Amenorrhea
+        if result.get("irregularity_prediction") == "Irregular":
             if avg_cycle >= 90:
                 irregularity_type = "Amenorrhea"
-
-            # 2️⃣ Polymenorrhea
             elif avg_cycle < 21:
                 irregularity_type = "Polymenorrhea"
-
-            # 3️⃣ Oligomenorrhea
             elif avg_cycle > 35:
                 irregularity_type = "Oligomenorrhea"
-
-            # 4️⃣ Menorrhagia
             elif (
-                validated["avg_bleeding_days"] >= 7
-                or validated["bleeding_volume_score"] >= 7
+                validated.get("avg_bleeding_days", 0) >= 7
+                or validated.get("bleeding_volume_score", 0) >= 7
             ):
                 irregularity_type = "Menorrhagia"
-
-            # 5️⃣ Intermenstrual Bleeding
-            elif validated["intermenstrual_episodes"] > 0:
+            elif validated.get("intermenstrual_episodes", 0) > 0:
                 irregularity_type = "Intermenstrual Bleeding"
 
-        # ==================================================
-        # 🔥 FINAL RESPONSE TO FRONTEND
-        # ==================================================
-        result.update({
-            "avg_cycle_length": avg_cycle,
-            "cycle_length_variation": variation,
-            "cycle_variation_coefficient": cvc,
-            "pattern_disruption_score": disruption,
-            "irregularity_type": irregularity_type,
-        })
+        # --------------------------------------------------
+        # 6) Final response
+        # --------------------------------------------------
+        result.update(
+            {
+                "cycle_status": cycle_status,
+                "avg_cycle_length": avg_cycle,
+                "cycle_length_variation": variation,
+                "cycle_variation_coefficient": cvc,
+                "pattern_disruption_score": disruption,
+                "irregularity_type": irregularity_type,
+                "history_source": "db" if used_db_history else "user_input",
+                "history_used": cycle_lengths,
+            }
+        )
 
         return Response(result, status=status.HTTP_200_OK)
 
 
 # ======================================================
-# Save Cycle API
+# ✅ Save Cycle History (for AddCycleHistory.jsx)
+# ======================================================
+class SaveCycleHistoryView(APIView):
+    """
+    ✅ POST /api/cycles/history/
+    Body: { "cycle_lengths": [28, 30, 27] }
+
+    Saves ONLY avg_cycle_length as history records.
+    Since Cycle model has many optional fields now,
+    this will work without needing prediction fields.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        cycle_lengths = request.data.get("cycle_lengths", None)
+
+        if cycle_lengths is None:
+            return Response(
+                {"error": "cycle_lengths is required (example: [28, 30])."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not isinstance(cycle_lengths, list):
+            return Response(
+                {"error": "cycle_lengths must be a list (e.g. [28, 30])"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        cleaned = []
+        for x in cycle_lengths:
+            try:
+                val = int(str(x).strip())
+            except Exception:
+                continue
+
+            if 15 <= val <= 60:
+                cleaned.append(val)
+
+        if len(cleaned) < 2:
+            return Response(
+                {"error": "Please enter at least 2 valid cycle lengths (15–60 days)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            with transaction.atomic():
+                for length in cleaned:
+                    Cycle.objects.create(
+                        user=request.user,
+                        avg_cycle_length=length,
+                        # ✅ Don't set prediction fields here (they are optional)
+                        # irregularity_prediction=None,
+                        # irregularity_probability=None,
+                    )
+
+            return Response(
+                {"message": "Cycle history saved successfully", "saved_count": len(cleaned)},
+                status=status.HTTP_201_CREATED,
+            )
+
+        except Exception as e:
+            return Response(
+                {
+                    "error": "Failed to save cycle history.",
+                    "detail": str(e),
+                    "fix": "Run makemigrations + migrate after updating models.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+# ======================================================
+# Save Cycle API (full cycle save after prediction)
 # ======================================================
 class SaveCycleView(APIView):
     permission_classes = [IsAuthenticated]
@@ -118,10 +232,7 @@ class SaveCycleView(APIView):
         if serializer.is_valid():
             cycle = serializer.save(user=request.user)
             return Response(
-                {
-                    "message": "Cycle saved successfully",
-                    "cycle_id": cycle.id,
-                },
+                {"message": "Cycle saved successfully", "cycle_id": cycle.id},
                 status=status.HTTP_201_CREATED,
             )
 
@@ -161,12 +272,8 @@ class SymptomCreateView(generics.CreateAPIView):
 
     def perform_create(self, serializer):
         cycle = serializer.validated_data["cycle"]
-
         if cycle.user != self.request.user:
-            raise PermissionDenied(
-                "You cannot add symptoms to another user's cycle"
-            )
-
+            raise PermissionDenied("You cannot add symptoms to another user's cycle")
         serializer.save()
 
 
@@ -182,10 +289,6 @@ class SignupView(APIView):
         user = serializer.save()
 
         return Response(
-            {
-                "message": "User created successfully",
-                "username": user.username,
-                "email": user.email,
-            },
+            {"message": "User created successfully", "username": user.username, "email": user.email},
             status=status.HTTP_201_CREATED,
         )

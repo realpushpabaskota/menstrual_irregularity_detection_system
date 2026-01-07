@@ -9,6 +9,7 @@ import PredictForm from "./pages/PredictForm";
 import Results from "./pages/Results";
 import SymptomsPage from "./pages/SymptomsPage";
 import Reports from "./pages/Reports";
+import AddCycleHistory from "./pages/AddCycleHistory"; // ✅ NEW
 
 import ProtectedRoute from "./components/ProtectedRoute";
 
@@ -19,16 +20,11 @@ export default function App() {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
-
-          {/* =====================
-              Public Routes
-          ===================== */}
+          {/* Public Routes */}
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
 
-          {/* =====================
-              Protected Routes
-          ===================== */}
+          {/* Protected Routes */}
           <Route
             path="/dashboard"
             element={
@@ -43,6 +39,16 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <PredictForm />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* ✅ NEW: Add Cycle History Page */}
+          <Route
+            path="/cycles/history"
+            element={
+              <ProtectedRoute>
+                <AddCycleHistory />
               </ProtectedRoute>
             }
           />
@@ -74,16 +80,9 @@ export default function App() {
             }
           />
 
-          {/* =====================
-              Default Route
-          ===================== */}
+          {/* Default */}
           <Route path="/" element={<Navigate to="/login" replace />} />
-
-          {/* =====================
-              Fallback
-          ===================== */}
           <Route path="*" element={<Navigate to="/login" replace />} />
-
         </Routes>
       </BrowserRouter>
     </AuthProvider>
